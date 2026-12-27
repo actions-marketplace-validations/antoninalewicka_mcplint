@@ -112,7 +112,7 @@ Add `mcplint` to `.pre-commit-config.yaml`:
 ```yaml
 repos:
   - repo: https://github.com/antoninalewicka/mcplint
-    rev: v1.0.0
+    rev: v1.1.2
     hooks:
       - id: mcplint
 ```
@@ -137,7 +137,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: antoninalewicka/mcplint@v1.1.0
+      - uses: antoninalewicka/mcplint@v1.1.2
         with:
           upload-sarif: true
 ```
