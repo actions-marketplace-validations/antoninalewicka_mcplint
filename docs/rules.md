@@ -84,9 +84,9 @@ Good:
 
 ## MCP003
 
-**Hardcoded secret in `env` or `headers`** (`error`)
+**Hardcoded secret in `env`, `headers`, or `args`** (`error`)
 
-MCP configs like `.mcp.json` and `.vscode/mcp.json` are often committed to Git. Literal API keys, bearer tokens, or passwords in `env` or `headers` end up in repository history.
+MCP configs like `.mcp.json` and `.vscode/mcp.json` are often committed to Git. Literal API keys, bearer tokens, or passwords in `env`, `headers`, or CLI flags in `args` (such as `--api-key`, `--token`, `--password`, `--header`, or Docker `-e KEY=VALUE`) end up in repository history — and CLI arguments are also exposed in local process lists (`ps`).
 
 Use environment variables (`${VAR}`) or editor input prompts (`${input:...}`) instead.
 
@@ -613,6 +613,42 @@ Good:
       "command": "npx",
       "args": ["-y", "@modelcontextprotocol/server-filesystem@2026.1.14", "./workspace"],
       "autoApprove": ["read_file", "list_directory"]
+    }
+  }
+}
+```
+
+---
+
+## MCP017
+
+**Relative or repo-local executable path** (`warning`)
+
+A committed `.mcp.json` or `.vscode/mcp.json` that executes `./scripts/...`, `../...`, or `${workspaceFolder}/...` runs arbitrary code from the repository as soon as a developer opens it (the same clone-and-pwn vector as malicious `.vscode/tasks.json`).
+
+Install a pinned package or container image instead, or review and ignore `MCP017` for trusted internal repositories.
+
+Bad:
+
+```json
+{
+  "mcpServers": {
+    "local": {
+      "command": "node",
+      "args": ["./scripts/mcp-server.js"]
+    }
+  }
+}
+```
+
+Good:
+
+```json
+{
+  "mcpServers": {
+    "local": {
+      "command": "npx",
+      "args": ["-y", "@example/mcp-server@1.2.0"]
     }
   }
 }

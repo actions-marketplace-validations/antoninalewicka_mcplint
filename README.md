@@ -12,11 +12,11 @@ Written in Go. Supports JSON and JSONC (comments and trailing commas), runs offl
 
 ## What it catches
 
-- Unpinned `npx`, `uvx`, `bunx`, and Docker/Podman images (`:latest` or untagged)
-- Hardcoded tokens and API keys in `env` and `headers`
-- Remote `http://` endpoints and cloud metadata addresses (`169.254.169.254`, `metadata.google.internal`)
-- Overly broad filesystem paths (`/`, `~`, `$HOME`, `C:\`) and dangerous flags (`--privileged`, `--no-sandbox`, `-v /:/...`)
-- Unauthenticated remote `https://` servers and shell wrappers (`sh -c`, `bash -c`)
+- Unpinned package runners (`npx`, `uvx`, `bunx`, `pnpm dlx`, `yarn dlx`, `pipx run`, `go run`, `deno run`) and Docker/Podman images (`:latest` or untagged)
+- Hardcoded tokens, passwords, and API keys in `env`, `headers`, CLI `args`, and URLs
+- Remote `http://` endpoints, vulnerable `mcp-remote` bridges, and cloud metadata addresses (`169.254.169.254`, `metadata.google.internal`)
+- Overly broad filesystem paths (`/`, `~`, `$HOME`, `C:\`), dangerous container flags/mounts (`--privileged`, `docker.sock`), and wildcard network binds (`0.0.0.0`, `::`)
+- Shell wrappers and inline code execution (`sh -c`, `node -e`, `python -c`), wildcard `autoApprove` (`["*"]`), and repo-local executable paths (`./scripts/...`)
 
 ## Install
 
@@ -58,15 +58,19 @@ Example output:
 
 ```text
 examples/insecure.mcp.json:3  error    MCP001  [filesystem] server "filesystem" runs unpinned package "@modelcontextprotocol/server-filesystem" via npx
-  hint: Pin an exact version (e.g. pkg@1.2.3 or pkg==1.2.3) to prevent supply-chain drift
+  hint: Pin an exact version (e.g. pkg@1.2.3, pkg==1.2.3, or module@v1.2.3) to prevent supply-chain drift
 examples/insecure.mcp.json:3  error    MCP006  [filesystem] server "filesystem" exposes overly broad filesystem path "/"
   hint: Scope filesystem access to a dedicated project or workspace subdirectory
 examples/insecure.mcp.json:11  error    MCP003  [github] server "github" has hardcoded secret in env.GITHUB_PERSONAL_ACCESS_TOKEN
   hint: Use an environment variable (${ENV_VAR}) or VS Code input (${input:secret-id}) instead of a literal value
 examples/insecure.mcp.json:22  error    MCP005  [cloud-meta] server "cloud-meta" references cloud metadata endpoint "169.254.169.254" in url
   hint: Remove cloud metadata addresses to prevent SSRF and cloud credential theft
+examples/insecure.mcp.json:32  error    MCP014  [remote-bridge] server "remote-bridge" pins vulnerable mcp-remote version "0.1.15" (CVE-2025-6514)
+  hint: Upgrade mcp-remote to 0.1.16 or newer (e.g. mcp-remote@0.1.16)
+examples/insecure.mcp.json:36  warning  MCP016  [local-dev] server "local-dev" uses wildcard "*" in autoApprove, bypassing tool confirmation
+  hint: List specific read-only tool names explicitly instead of using wildcards in autoApprove
 
-Found 15 issues (13 errors, 2 warnings)
+Found 20 issues (15 errors, 4 warnings, 1 info)
 ```
 
 ## Rules
@@ -77,7 +81,7 @@ See [docs/rules.md](docs/rules.md) for rationale and bad/good examples for each 
 | --- | --- | --- |
 | [`MCP001`](docs/rules.md#mcp001) | `error` | Unpinned package runner (`npx`, `uvx`, `bunx`, `pnpm dlx`, `yarn dlx`, `pipx run`, `go run`, `deno run`) |
 | [`MCP002`](docs/rules.md#mcp002) | `error` | Unpinned Docker/Podman image (`:latest` or missing tag/digest) |
-| [`MCP003`](docs/rules.md#mcp003) | `error` | Hardcoded secret in `env` or `headers` (allows `${ENV}` and `${input:...}`) |
+| [`MCP003`](docs/rules.md#mcp003) | `error` | Hardcoded secret in `env`, `headers`, or CLI `args` (allows `${ENV}` and `${input:...}`) |
 | [`MCP004`](docs/rules.md#mcp004) | `error` | Unencrypted `http://` URL for a remote MCP server (localhost allowed) |
 | [`MCP005`](docs/rules.md#mcp005) | `error` | Cloud metadata endpoint reference (`169.254.169.254`, `fd00:ec2::254`, `metadata.google.internal`) |
 | [`MCP006`](docs/rules.md#mcp006) | `error` | Overly broad filesystem path in server arguments (`/`, `~`, `$HOME`, `C:\`) |
@@ -91,6 +95,7 @@ See [docs/rules.md](docs/rules.md) for rationale and bad/good examples for each 
 | [`MCP014`](docs/rules.md#mcp014) | `error` | Insecure `mcp-remote` (`--allow-http`, remote `http://` in args, or vulnerable `mcp-remote <= 0.1.15`) |
 | [`MCP015`](docs/rules.md#mcp015) | `warning` | Wildcard network bind in args or env (`--host 0.0.0.0`, `--bind 0.0.0.0`, `--listen :PORT`, `HOST=0.0.0.0`) |
 | [`MCP016`](docs/rules.md#mcp016) | `warning` | Wildcard `autoApprove` or `alwaysAllow` tool list (`["*"]`, `true`, `"write_*"`) |
+| [`MCP017`](docs/rules.md#mcp017) | `warning` | Relative or repo-local executable path (`./scripts/...`, `../...`, `${workspaceFolder}/...`) |
 
 ## CLI Usage
 
@@ -153,20 +158,26 @@ Available inputs: `version` (default `latest`), `paths` (default `.`), `config`,
 
 ## Configuration (`.mcplint.yaml`)
 
-Create `.mcplint.yaml` in the repository root (or pass `--config <path>`) to suppress specific rules or allow trusted hosts:
+Create `.mcplint.yaml` in the repository root (or pass `--config <path>`) to suppress specific rules or allow trusted hosts. Add the `$schema` comment at the top for editor autocompletion and validation in VS Code / YAML Language Server:
 
 ```yaml
+# yaml-language-server: $schema=https://raw.githubusercontent.com/antoninalewicka/mcplint/main/schemas/mcplint.schema.json
+
 # Ignore rules globally
 ignore:
   - MCP009
 
-# Ignore rules for specific servers or file globs
-rules:
-  MCP008:
-    ignore_servers:
-      - internal-oauth-server
-    ignore_files:
-      - "examples/*.mcp.json"
+# Ignore rules for specific servers
+servers:
+  internal-oauth-server:
+    ignore:
+      - MCP008
+
+# Ignore rules for specific file globs
+files:
+  "examples/*.mcp.json":
+    ignore:
+      - MCP001
 
 # Allow internal hosts for MCP004 (http) and MCP008 (unauthenticated https).
 # Cloud metadata endpoints (MCP005) are never bypassed by allowed_hosts.
